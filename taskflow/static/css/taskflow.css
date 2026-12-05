@@ -1,0 +1,9 @@
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+}
+.kanban-col {
+  min-height: 360px;
+}
+.task-card {
+  cursor: grab;
+}

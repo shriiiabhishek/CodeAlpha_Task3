@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block content %}
+  <div class="card p-3 mb-3">
+    <h1 class="h4 fw-bold mb-1">{{ project.title }}</h1>
+    <p class="small text-secondary mb-0">{{ project.description }} · Status: {{ project.status }}</p>
+  </div>
+  <div class="row g-3" id="kanban-board" data-project-id="{{ project.id }}">
+    {% for col in 'To Do,In Progress,In Review,Done'|make_list %}{% endfor %}
+    {% for col_name in 'To Do|In Progress|In Review|Done'|split:'|' %}
+      <div class="col-md-3">
+        <div class="bg-white border rounded p-2 kanban-col" data-status="{{ col_name }}">
+          <div class="fw-bold small mb-2">{{ col_name }}</div>
+          {% for tk in tasks %}
+            {% if tk.status == col_name %}
+              <div class="border rounded p-2 mb-2 bg-light task-card" draggable="true" data-task-id="{{ tk.id }}">
+                <div class="fw-semibold small">{{ tk.title }}</div>
+                <div class="small text-secondary">{{ tk.priority }} · {{ tk.due_date|default:'—' }}</div>
+              </div>
+            {% endif %}
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% endblock %}
+{% block scripts %}
+  <script src="{% static 'js/kanban.js' %}"></script>
+  <script src="{% static 'js/websocket.js' %}"></script>
+{% endblock %}

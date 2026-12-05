@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block auth_content %}
+<div class="row justify-content-center"><div class="col-md-5"><div class="card p-4">
+  <h1 class="h4 fw-bold mb-3">Sign in to TaskFlow</h1>
+  <form method="post">{% csrf_token %}{{ form.as_p }}<button class="btn btn-primary w-100" type="submit">Sign In</button></form>
+  <div class="mt-3 small d-flex justify-content-between">
+    <a href="{% url 'accounts:register' %}">Create account</a>
+    <a href="{% url 'accounts:password_reset' %}">Forgot password?</a>
+  </div>
+</div></div></div>
+{% endblock %}

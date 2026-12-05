@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block content %}
+  <h1 class="h3 fw-bold mb-3">Tasks</h1>
+  <div class="card overflow-hidden">
+    <table class="table mb-0">
+      <thead><tr><th>Title</th><th>Project</th><th>Priority</th><th>Status</th><th>Due Date</th></tr></thead>
+      <tbody>
+        {% for tk in tasks %}
+          <tr><td>{{ tk.title }}</td><td>{{ tk.project.title }}</td><td>{{ tk.priority }}</td><td>{{ tk.status }}</td><td>{{ tk.due_date|default:'—' }}</td></tr>
+        {% empty %}
+          <tr><td colspan="5" class="text-center text-secondary py-4">No tasks found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

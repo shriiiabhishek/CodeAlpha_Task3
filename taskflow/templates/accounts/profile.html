@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-6"><div class="card p-4"><h2 class="h5 fw-bold mb-3">Edit Profile</h2><form method="post">{% csrf_token %}{{ form.as_p }}<button name="save_profile" class="btn btn-primary btn-sm" type="submit">Save Profile</button></form></div></div>
+  <div class="col-lg-6"><div class="card p-4"><h2 class="h5 fw-bold mb-3">Change Password</h2><form method="post">{% csrf_token %}{{ pw_form.as_p }}<button name="change_password" class="btn btn-outline-primary btn-sm" type="submit">Change Password</button></form></div></div>
+</div>
+{% endblock %}

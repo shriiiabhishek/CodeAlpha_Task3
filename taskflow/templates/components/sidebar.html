@@ -1,0 +1,16 @@
+<aside class="bg-white border-end p-3 d-none d-lg-flex flex-column" style="width:260px;">
+  <a href="{% url 'dashboard:index' %}" class="text-decoration-none text-dark fw-bold fs-5 mb-4 d-flex align-items-center gap-2">
+    <i class="bi bi-kanban-fill text-primary"></i><span>TaskFlow</span>
+  </a>
+  <nav class="nav flex-column gap-1 flex-grow-1">
+    <a class="nav-link text-dark" href="{% url 'dashboard:index' %}"><i class="bi bi-grid-1x2 me-2"></i><span data-i18n="nav_dashboard">Dashboard</span></a>
+    <a class="nav-link text-dark" href="{% url 'projects:list' %}"><i class="bi bi-folder2-open me-2"></i><span data-i18n="nav_projects">Projects</span></a>
+    <a class="nav-link text-dark" href="{% url 'tasks:list' %}"><i class="bi bi-check2-square me-2"></i><span data-i18n="nav_tasks">Tasks</span></a>
+    <a class="nav-link text-dark" href="{% url 'notifications:list' %}"><i class="bi bi-bell me-2"></i><span data-i18n="nav_notifications">Notifications</span></a>
+    <a class="nav-link text-dark" href="{% url 'accounts:profile' %}"><i class="bi bi-person-gear me-2"></i><span data-i18n="nav_profile">Profile</span></a>
+  </nav>
+  <form method="post" action="{% url 'accounts:logout' %}">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-outline-secondary btn-sm w-100">Sign Out</button>
+  </form>
+</aside>

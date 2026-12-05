@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}Dashboard — TaskFlow{% endblock %}
+{% block content %}
+  <h1 class="h3 fw-bold mb-3">Welcome back, {{ user.full_name }}</h1>
+  <div class="row g-3 mb-4">
+    <div class="col-md-3"><div class="card p-3"><div class="small text-secondary">Total Projects</div><div class="h4 fw-bold">{{ dashboard.kpis.total_projects }}</div></div></div>
+    <div class="col-md-3"><div class="card p-3"><div class="small text-secondary">Total Tasks</div><div class="h4 fw-bold">{{ dashboard.kpis.total_tasks }}</div></div></div>
+    <div class="col-md-3"><div class="card p-3"><div class="small text-secondary">Completed Tasks</div><div class="h4 fw-bold text-success">{{ dashboard.kpis.completed_tasks }}</div></div></div>
+    <div class="col-md-3"><div class="card p-3"><div class="small text-secondary">Overdue Tasks</div><div class="h4 fw-bold text-danger">{{ dashboard.kpis.overdue_tasks }}</div></div></div>
+  </div>
+  <div class="row g-3">
+    <div class="col-lg-6"><div class="card p-3"><h2 class="h6 fw-bold">Task Status Distribution</h2><canvas id="dj-status-chart" height="220"></canvas></div></div>
+    <div class="col-lg-6"><div class="card p-3"><h2 class="h6 fw-bold">Task Priority Distribution</h2><canvas id="dj-priority-chart" height="220"></canvas></div></div>
+  </div>
+  {{ dashboard.charts|json_script:"dashboard-charts-data" }}
+{% endblock %}
+{% block scripts %}
+<script>
+  const charts = JSON.parse(document.getElementById('dashboard-charts-data').textContent);
+  new Chart(document.getElementById('dj-status-chart'), {
+    type: 'doughnut',
+    data: { labels: Object.keys(charts.status_distribution), datasets: [{ data: Object.values(charts.status_distribution), backgroundColor: ['#94A3B8', '#4F46E5', '#D97706', '#16A34A'] }] }
+  });
+  new Chart(document.getElementById('dj-priority-chart'), {
+    type: 'bar',
+    data: { labels: Object.keys(charts.priority_distribution), datasets: [{ label: 'Tasks', data: Object.values(charts.priority_distribution), backgroundColor: '#4F46E5' }] }
+  });
+</script>
+{% endblock %}

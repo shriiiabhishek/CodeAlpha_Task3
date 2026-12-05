@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block content %}
+  <h1 class="h3 fw-bold mb-3">Projects</h1>
+  <div class="row g-3">
+    {% for p in projects %}
+      <div class="col-md-4">
+        <div class="card p-3 h-100">
+          <h2 class="h6 fw-bold">{{ p.title }}</h2>
+          <p class="small text-secondary">{{ p.description|default:'No description' }}</p>
+          <a href="{% url 'projects:detail' p.id %}" class="btn btn-outline-primary btn-sm mt-auto">Open Workspace</a>
+        </div>
+      </div>
+    {% empty %}
+      <div class="col-12"><div class="card p-4 text-center text-secondary">No projects found.</div></div>
+    {% endfor %}
+  </div>
+{% endblock %}

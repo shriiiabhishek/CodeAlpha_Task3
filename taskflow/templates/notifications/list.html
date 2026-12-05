@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block content %}
+  <h1 class="h3 fw-bold mb-3">Notifications</h1>
+  <div class="list-group">
+    {% for n in notifications %}
+      <div class="list-group-item">
+        <div class="fw-semibold small">{{ n.title }}</div>
+        <div class="small text-secondary">{{ n.message }}</div>
+      </div>
+    {% empty %}
+      <div class="list-group-item text-secondary">No notifications yet.</div>
+    {% endfor %}
+  </div>
+{% endblock %}

@@ -1,0 +1,6 @@
+{
+  "name": "TaskFlow",
+  "description": "Collaborative Project Management System with Kanban boards, real-time WebSocket collaboration, role-based access control, analytics, and multi-language support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
