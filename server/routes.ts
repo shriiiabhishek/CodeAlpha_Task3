@@ -28,6 +28,8 @@ const VALID_TASK_STATUSES = new Set<TaskStatus>([
   'Done',
 ]);
 
+class DemoWorkspaceNotAvailableError extends Error {}
+
 function logActivity(
   projectId: number,
   actorId: number,
@@ -1417,6 +1419,133 @@ export function createApiRouter(): Router {
     res.json({ members: enriched, activities });
   });
 
+  router.post('/demo/seed', (req: AuthenticatedRequest, res) => {
+    const user = req.user!;
+    if (!canCreateProject(user.role)) {
+      res.status(403).json({ error: 'Only Project Managers or Administrators can add sample data.' });
+      return;
+    }
+
+    const db = getDb();
+    const today = new Date().toISOString().slice(0, 10);
+    const dueDate = (daysFromNow: number) =>
+      new Date(Date.now() + daysFromNow * 86400 * 1000).toISOString().slice(0, 10);
+    const sampleProjects = [
+      {
+        title: 'Website Refresh',
+        description: 'A sample project to explore planning and tracking work in TaskFlow.',
+        status: 'Active',
+        tasks: [
+          { title: 'Collect homepage requirements', priority: 'High', status: 'Done', dueIn: -2 },
+          { title: 'Create updated page layout', priority: 'High', status: 'In Progress', dueIn: 2 },
+          { title: 'Review mobile experience', priority: 'Medium', status: 'To Do', dueIn: 5 },
+        ],
+      },
+      {
+        title: 'Team Workflow Setup',
+        description: 'A second sample project with tasks in different workflow stages.',
+        status: 'Planning',
+        tasks: [
+          { title: 'Map the project workflow', priority: 'Medium', status: 'In Review', dueIn: 3 },
+          { title: 'Prepare launch checklist', priority: 'Urgent', status: 'To Do', dueIn: 1 },
+        ],
+      },
+    ] as const;
+
+    let taskCount = 0;
+    const projectIds: number[] = [];
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const alreadySeeded = db
+        .prepare('SELECT user_id FROM demo_workspace_seeds WHERE user_id = ?')
+        .get(user.id);
+      const existingProject = db
+        .prepare(
+          `SELECT p.id FROM projects p
+           LEFT JOIN project_memberships pm ON pm.project_id = p.id
+           WHERE p.manager_id = ? OR pm.user_id = ?
+           LIMIT 1`
+        )
+        .get(user.id, user.id);
+      if (alreadySeeded || existingProject) throw new DemoWorkspaceNotAvailableError();
+
+      for (const sample of sampleProjects) {
+        const projectResult = db
+          .prepare(
+            `INSERT INTO projects (title, description, start_date, due_date, status, manager_id, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            sample.title,
+            sample.description,
+            dueDate(-10),
+            dueDate(30),
+            sample.status,
+            user.id,
+            user.id
+          );
+        const projectId = Number(projectResult.lastInsertRowid);
+        projectIds.push(projectId);
+
+        db.prepare(
+          `INSERT INTO project_memberships (project_id, user_id, role, added_by)
+           VALUES (?, ?, 'manager', ?)`
+        ).run(projectId, user.id, user.id);
+        logActivity(projectId, user.id, 'project_created', `Created project "${sample.title}"`);
+
+        for (const [position, task] of sample.tasks.entries()) {
+          const taskResult = db
+            .prepare(
+              `INSERT INTO tasks
+               (project_id, title, description, assigned_to, created_by, priority, status, start_date, due_date, position)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              projectId,
+              task.title,
+              'Sample task: edit or delete it whenever you are ready.',
+              user.id,
+              user.id,
+              task.priority,
+              task.status,
+              dueDate(task.dueIn - 7),
+              dueDate(task.dueIn),
+              position + 1
+            );
+          const taskId = Number(taskResult.lastInsertRowid);
+          taskCount += 1;
+          logActivity(
+            projectId,
+            user.id,
+            'task_created',
+            `Created task "${task.title}" (${task.priority} priority)`,
+            taskId
+          );
+        }
+      }
+
+      db.prepare('INSERT INTO demo_workspace_seeds (user_id) VALUES (?)').run(user.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      if (error instanceof DemoWorkspaceNotAvailableError) {
+        res.status(409).json({ error: 'Sample data is only available for an empty workspace.' });
+        return;
+      }
+      throw error;
+    }
+
+    realtimeHub.scanApproachingDeadlines();
+    for (const projectId of projectIds) {
+      realtimeHub.broadcastToProject(projectId, 'activity:created', {
+        projectId,
+        message: 'Sample project and tasks added.',
+      });
+    }
+    res.status(201).json({ created: { projects: projectIds.length, tasks: taskCount } });
+  });
+
   router.get('/dashboard', (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const user = req.user!;
@@ -1438,7 +1567,11 @@ export function createApiRouter(): Router {
     }
 
     if (projects.length === 0) {
+      const demoSeed = db
+        .prepare('SELECT user_id FROM demo_workspace_seeds WHERE user_id = ?')
+        .get(user.id);
       res.json({
+        demo_available: canCreateProject(user.role) && !demoSeed,
         kpis: {
           total_projects: 0,
           active_projects: 0,
@@ -1512,13 +1645,13 @@ export function createApiRouter(): Router {
                 SUM(CASE WHEN t.status != 'Done' THEN 1 ELSE 0 END) AS pending
          FROM project_memberships pm
          JOIN users u ON u.id = pm.user_id
-         LEFT JOIN tasks t ON t.assigned_to = u.id AND t.project_id IN (${placeholders})
+        LEFT JOIN tasks t ON t.assigned_to = u.id AND t.project_id = pm.project_id
          WHERE pm.project_id IN (${placeholders})
          GROUP BY u.id
          ORDER BY completed DESC, assigned DESC
          LIMIT 10`
       )
-      .all(...projectIds, ...projectIds);
+      .all(...projectIds);
 
     const upcomingDeadlines = tasks
       .filter((t) => t.status !== 'Done' && t.due_date && t.due_date >= today && t.due_date <= nextWeek)
@@ -1538,6 +1671,7 @@ export function createApiRouter(): Router {
       .all(...projectIds);
 
     res.json({
+      demo_available: false,
       kpis: {
         total_projects: projects.length,
         active_projects: projects.filter((p) => p.status === 'Active').length,

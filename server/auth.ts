@@ -207,8 +207,314 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
 const ALLOWED_LANGS = new Set<LanguageCode>(['en', 'hi', 'mr', 'gu', 'ta', 'kn']);
 
+type OAuthProvider = 'google' | 'linkedin';
+
+interface OAuthProfile {
+  subject: string;
+  email: string;
+  fullName: string;
+}
+
+const OAUTH_PROVIDERS: Record<
+  OAuthProvider,
+  {
+    authorizationUrl: string;
+    tokenUrl: string;
+    userInfoUrl: string;
+    scope: string;
+    clientIdEnv: string;
+    clientSecretEnv: string;
+    redirectUriEnv: string;
+  }
+> = {
+  google: {
+    authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+    userInfoUrl: 'https://openidconnect.googleapis.com/v1/userinfo',
+    scope: 'openid email profile',
+    clientIdEnv: 'GOOGLE_CLIENT_ID',
+    clientSecretEnv: 'GOOGLE_CLIENT_SECRET',
+    redirectUriEnv: 'GOOGLE_REDIRECT_URI',
+  },
+  linkedin: {
+    authorizationUrl: 'https://www.linkedin.com/oauth/v2/authorization',
+    tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
+    userInfoUrl: 'https://api.linkedin.com/v2/userinfo',
+    scope: 'openid profile email',
+    clientIdEnv: 'LINKEDIN_CLIENT_ID',
+    clientSecretEnv: 'LINKEDIN_CLIENT_SECRET',
+    redirectUriEnv: 'LINKEDIN_REDIRECT_URI',
+  },
+};
+
+class OAuthAccountConflictError extends Error {}
+
+function isOAuthProvider(value: string): value is OAuthProvider {
+  return value === 'google' || value === 'linkedin';
+}
+
+function getOAuthConfiguration(provider: OAuthProvider) {
+  const providerConfig = OAUTH_PROVIDERS[provider];
+  const clientId = process.env[providerConfig.clientIdEnv]?.trim();
+  const clientSecret = process.env[providerConfig.clientSecretEnv]?.trim();
+  const configuredRedirectUri = process.env[providerConfig.redirectUriEnv]?.trim();
+  let redirectUri = configuredRedirectUri || '';
+
+  if (!redirectUri && process.env.APP_URL?.trim()) {
+    try {
+      const appOrigin = new URL(process.env.APP_URL).origin;
+      redirectUri = new URL(`/api/auth/${provider}/callback`, appOrigin).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  if (!clientId || !clientSecret || !redirectUri) return null;
+
+  return { ...providerConfig, clientId, clientSecret, redirectUri };
+}
+
+function setOAuthStateCookie(
+  req: Request,
+  res: Response,
+  cookieName: string,
+  value: string,
+  maxAgeSeconds: number
+): void {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    (req.headers.origin?.startsWith('https://') ?? false);
+  const parts = [
+    `${cookieName}=${encodeURIComponent(value)}`,
+    'Path=/api/auth',
+    `Max-Age=${maxAgeSeconds}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isHttps) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function clearOAuthStateCookie(req: Request, res: Response, cookieName: string): void {
+  setOAuthStateCookie(req, res, cookieName, '', 0);
+}
+
+function makeOAuthUsername(email: string): string {
+  const db = getDb();
+  let base = email
+    .split('@')[0]
+    .replace(/[^a-zA-Z0-9_.-]/g, '')
+    .slice(0, 23);
+  if (base.length < 3) base = 'user';
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate =
+      attempt === 0
+        ? base
+        : `${base.slice(0, 23)}-${crypto.randomBytes(3).toString('hex')}`;
+    const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(candidate);
+    if (!existing && USERNAME_RE.test(candidate)) return candidate;
+  }
+  throw new Error('Could not generate an available username for OAuth account.');
+}
+
+function findOrCreateOAuthUser(provider: OAuthProvider, profile: OAuthProfile): UserRow {
+  const db = getDb();
+  db.exec('BEGIN IMMEDIATE');
+
+  try {
+    const identity = db
+      .prepare('SELECT user_id FROM auth_identities WHERE provider = ? AND subject = ?')
+      .get(provider, profile.subject) as { user_id: number } | undefined;
+
+    if (identity) {
+      const user = db
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .get(identity.user_id) as UserRow | undefined;
+      if (!user) throw new Error('OAuth identity is not attached to an account.');
+      db.exec('COMMIT');
+      return user;
+    }
+
+    const existingEmail = db.prepare('SELECT id FROM users WHERE email = ?').get(profile.email);
+    if (existingEmail) throw new OAuthAccountConflictError();
+
+    const avatarColor = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+    const result = db
+      .prepare(
+        `INSERT INTO users (username, email, full_name, password_hash, role, preferred_language, avatar_color)
+         VALUES (?, ?, ?, ?, 'project_manager', 'en', ?)`
+      )
+      .run(
+        makeOAuthUsername(profile.email),
+        profile.email,
+        profile.fullName.slice(0, 80),
+        hashPassword(crypto.randomBytes(32).toString('base64url')),
+        avatarColor
+      );
+    const userId = Number(result.lastInsertRowid);
+
+    db.prepare('INSERT INTO auth_identities (provider, subject, user_id) VALUES (?, ?, ?)').run(
+      provider,
+      profile.subject,
+      userId
+    );
+
+    const user = db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(userId) as unknown as UserRow | undefined;
+    if (!user) throw new Error('OAuth account could not be loaded after creation.');
+    db.exec('COMMIT');
+    return user;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function startOAuth(provider: OAuthProvider) {
+  return (req: Request, res: Response) => {
+    const config = getOAuthConfiguration(provider);
+    if (!config) {
+      res.redirect('/?auth_error=provider_not_configured');
+      return;
+    }
+
+    const state = crypto.randomBytes(32).toString('hex');
+    setOAuthStateCookie(req, res, `taskflow_oauth_${provider}`, state, 600);
+    const authorizationUrl = new URL(config.authorizationUrl);
+    authorizationUrl.search = new URLSearchParams({
+      response_type: 'code',
+      client_id: config.clientId,
+      redirect_uri: config.redirectUri,
+      scope: config.scope,
+      state,
+    }).toString();
+    res.redirect(authorizationUrl.toString());
+  };
+}
+
+function readOAuthProfile(provider: OAuthProvider, value: unknown): OAuthProfile {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('OAuth provider returned an invalid user profile.');
+  }
+  const profile = value as Record<string, unknown>;
+  const subject = typeof profile.sub === 'string' ? profile.sub.trim() : '';
+  const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
+  const fullName = typeof profile.name === 'string' ? profile.name.trim() : '';
+
+  if (
+    !subject ||
+    !EMAIL_RE.test(email) ||
+    profile.email_verified !== true ||
+    !fullName
+  ) {
+    throw new Error(`${provider} did not return a verified email and complete profile.`);
+  }
+  return { subject, email, fullName };
+}
+
+function callbackOAuth(provider: OAuthProvider) {
+  return async (req: Request, res: Response) => {
+    const cookieName = `taskflow_oauth_${provider}`;
+    const cookies = parseCookies(req.headers.cookie);
+    const expectedState = cookies[cookieName] ?? '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const stateBuffer = Buffer.from(state);
+    const expectedBuffer = Buffer.from(expectedState);
+    const validState =
+      stateBuffer.length > 0 &&
+      stateBuffer.length === expectedBuffer.length &&
+      crypto.timingSafeEqual(stateBuffer, expectedBuffer);
+
+    if (!validState) {
+      clearOAuthStateCookie(req, res, cookieName);
+      res.redirect('/?auth_error=state_invalid');
+      return;
+    }
+
+    if (typeof req.query.error === 'string') {
+      clearOAuthStateCookie(req, res, cookieName);
+      res.redirect('/?auth_error=provider_cancelled');
+      return;
+    }
+
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const config = getOAuthConfiguration(provider);
+    if (!config) {
+      clearOAuthStateCookie(req, res, cookieName);
+      res.redirect('/?auth_error=provider_not_configured');
+      return;
+    }
+    if (!code) {
+      clearOAuthStateCookie(req, res, cookieName);
+      res.redirect('/?auth_error=oauth_failed');
+      return;
+    }
+
+    try {
+      const tokenResponse = await fetch(config.tokenUrl, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: config.redirectUri,
+          client_id: config.clientId,
+          client_secret: config.clientSecret,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!tokenResponse.ok) throw new Error('OAuth token exchange failed.');
+      const tokenPayload: unknown = await tokenResponse.json();
+      if (
+        typeof tokenPayload !== 'object' ||
+        tokenPayload === null ||
+        typeof (tokenPayload as Record<string, unknown>).access_token !== 'string'
+      ) {
+        throw new Error('OAuth provider returned an invalid token response.');
+      }
+
+      const profileResponse = await fetch(config.userInfoUrl, {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${(tokenPayload as { access_token: string }).access_token}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!profileResponse.ok) throw new Error('OAuth profile request failed.');
+      const profile = readOAuthProfile(provider, await profileResponse.json());
+      const user = findOrCreateOAuthUser(provider, profile);
+      const { token } = createSession(user.id);
+      setSessionCookie(req, res, token);
+      clearOAuthStateCookie(req, res, cookieName);
+      res.redirect('/?oauth=success');
+    } catch (error) {
+      clearOAuthStateCookie(req, res, cookieName);
+      if (error instanceof OAuthAccountConflictError) {
+        res.redirect('/?auth_error=account_exists');
+        return;
+      }
+      console.error(
+        `[TaskFlow OAuth] ${provider} callback failed:`,
+        error instanceof Error ? error.message : 'Unexpected error.'
+      );
+      res.redirect('/?auth_error=oauth_failed');
+    }
+  };
+}
+
 export function createAuthRouter(): Router {
   const router = express.Router();
+
+  router.get('/google', startOAuth('google'));
+  router.get('/google/callback', callbackOAuth('google'));
+  router.get('/linkedin', startOAuth('linkedin'));
+  router.get('/linkedin/callback', callbackOAuth('linkedin'));
 
   router.post('/register', (req, res) => {
     const db = getDb();

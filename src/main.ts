@@ -283,8 +283,9 @@ function languageSelectHtml(id: string): string {
 function renderAuthScreen() {
   destroyDashboardCharts();
   const lang = state.lang;
+  const oauthErrorCode = new URLSearchParams(window.location.search).get('auth_error');
   appRoot.innerHTML = `
-    <div class="min-vh-100 d-flex flex-column justify-content-between" style="background: var(--tf-bg);">
+    <div class="min-vh-100 d-flex flex-column justify-content-between tf-auth-screen">
       <header class="tf-topbar">
         <div class="d-flex align-items-center gap-2">
           <i class="bi bi-kanban-fill text-primary fs-5"></i>
@@ -295,25 +296,49 @@ function renderAuthScreen() {
         </div>
       </header>
 
-      <main class="container py-5">
+      <main class="container py-5 tf-auth-main">
         <div class="row g-5 align-items-center justify-content-center">
           <div class="col-lg-5">
-            <h1 class="tf-display fw-bold display-6 mb-3">${escapeHtml(t(lang, 'tagline'))}</h1>
-            <p class="text-secondary mb-4">
-              Plan projects, assign tasks to teammates, drag cards across Kanban columns, discuss work in real time, and monitor live project progress from one centralized workspace.
-            </p>
-            <div class="tf-card p-3">
-              <div class="d-flex flex-column gap-2 small">
-                <div><i class="bi bi-check2-circle text-success me-2"></i>Role-based access control for Managers &amp; Team Members</div>
-                <div><i class="bi bi-lightning-charge text-primary me-2"></i>Instant WebSocket sync for Kanban moves, comments &amp; alerts</div>
-                <div><i class="bi bi-bar-chart-line text-primary me-2"></i>Live Chart.js analytics backed by persistent SQLite storage</div>
-                <div><i class="bi bi-translate text-primary me-2"></i>English, हिन्दी, मराठी, ગુજરાતી, தமிழ் &amp; ಕನ್ನಡ interface</div>
+            <section class="tf-auth-story">
+              <div class="tf-auth-eyebrow"><span class="tf-auth-live-dot"></span> TEAM WORKSPACE</div>
+              <h1 class="tf-display fw-bold display-6 mb-3">${escapeHtml(t(lang, 'tagline'))}</h1>
+              <p class="text-secondary mb-4">
+                Plan projects, assign tasks to teammates, and keep every milestone moving in one shared workspace.
+              </p>
+              <div class="tf-card tf-auth-preview" aria-label="Example project workspace preview">
+                <div class="d-flex align-items-start justify-content-between gap-3">
+                  <div>
+                    <div class="tf-auth-preview-kicker">WORKSPACE PREVIEW</div>
+                    <h2 class="h6 fw-bold mb-1">Mobile app launch</h2>
+                    <div class="small text-secondary">Product team · Release planning</div>
+                  </div>
+                  <span class="tf-auth-status"><span></span> In progress</span>
+                </div>
+                <div class="tf-auth-progress">
+                  <div class="d-flex justify-content-between small mb-2">
+                    <span class="text-secondary">Project progress</span>
+                    <span class="fw-semibold">68%</span>
+                  </div>
+                  <div class="progress" role="progressbar" aria-label="Example project progress" aria-valuenow="68" aria-valuemin="0" aria-valuemax="100">
+                    <div class="progress-bar tf-auth-progress-bar" style="width: 68%"></div>
+                  </div>
+                </div>
+                <div class="tf-auth-preview-tasks">
+                  <div><span><i class="bi bi-check-circle-fill text-success"></i> UX flow review</span><span class="tf-auth-task-done">Done</span></div>
+                  <div><span><i class="bi bi-arrow-repeat text-primary"></i> API integration</span><span class="tf-auth-task-active">In progress</span></div>
+                  <div><span><i class="bi bi-circle text-secondary"></i> Release checklist</span><span class="text-secondary">Up next</span></div>
+                </div>
+                <div class="tf-auth-preview-team">
+                  <div class="tf-auth-avatars" aria-hidden="true"><span>AK</span><span>MR</span><span>JD</span></div>
+                  <span>3 teammates collaborating</span>
+                  <i class="bi bi-arrow-up-right ms-auto" aria-hidden="true"></i>
+                </div>
               </div>
-            </div>
+            </section>
           </div>
 
           <div class="col-lg-6 col-xl-5">
-            <div class="tf-card p-4">
+            <div class="tf-card p-4 tf-auth-card">
               <ul class="nav nav-tabs mb-4" role="tablist">
                 <li class="nav-item">
                   <button class="nav-link ${state.authMode === 'login' ? 'active' : ''}" data-auth-tab="login">${escapeHtml(t(lang, 'sign_in'))}</button>
@@ -342,6 +367,24 @@ function renderAuthScreen() {
     </div>
   `;
 
+  if (oauthErrorCode) {
+    const messages: Record<string, string> = {
+      provider_not_configured: 'Google or LinkedIn sign-in is not configured on this server yet.',
+      state_invalid: 'Sign-in could not be verified. Please try again.',
+      provider_cancelled: 'Sign-in was cancelled by the provider.',
+      account_exists: 'An account with this email already exists. Sign in using your existing method.',
+      oauth_failed: 'Social sign-in failed. Please try again.',
+    };
+    const errorBox = document.getElementById('auth-error-box');
+    if (errorBox) {
+      errorBox.textContent = messages[oauthErrorCode] || 'Unable to sign in. Please try again.';
+      errorBox.classList.remove('d-none');
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete('auth_error');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+
   document.getElementById('auth-lang-select')?.addEventListener('change', (e) => {
     setLanguage((e.target as HTMLSelectElement).value as LangCode);
   });
@@ -354,6 +397,26 @@ function renderAuthScreen() {
   });
 
   bindAuthFormHandlers();
+}
+
+function renderOAuthOptions(lang: LangCode): string {
+  return `
+    <div class="mt-3">
+      <div class="d-flex align-items-center gap-2 my-3">
+        <hr class="flex-grow-1 my-0" />
+        <span class="text-secondary small text-nowrap">${escapeHtml(t(lang, 'or_continue_with_email'))}</span>
+        <hr class="flex-grow-1 my-0" />
+      </div>
+      <div class="d-grid gap-2">
+        <a href="/api/auth/google" class="btn btn-outline-secondary">
+          <i class="bi bi-google me-2" aria-hidden="true"></i>${escapeHtml(t(lang, 'continue_with_google'))}
+        </a>
+        <a href="/api/auth/linkedin" class="btn btn-outline-secondary">
+          <i class="bi bi-linkedin me-2" aria-hidden="true"></i>${escapeHtml(t(lang, 'continue_with_linkedin'))}
+        </a>
+      </div>
+    </div>
+  `;
 }
 
 function renderAuthFormContent(): string {
@@ -395,6 +458,7 @@ function renderAuthFormContent(): string {
         </div>
         <button type="submit" class="btn btn-primary w-100 mt-1">${escapeHtml(t(lang, 'create_account'))}</button>
       </form>
+      ${renderOAuthOptions(lang)}
     `;
   }
 
@@ -438,14 +502,20 @@ function renderAuthFormContent(): string {
     <form id="login-form" class="d-flex flex-column gap-3">
       <div>
         <label class="form-label small fw-semibold">${escapeHtml(t(lang, 'identifier'))}</label>
-        <input name="identifier" class="form-control" required placeholder="abhishek or abhishek@example.com" />
+        <input name="identifier" class="form-control tf-auth-input" required autocomplete="username" placeholder="abhishek or abhishek@example.com" />
       </div>
       <div>
         <label class="form-label small fw-semibold">${escapeHtml(t(lang, 'password'))}</label>
-        <input name="password" type="password" class="form-control" required />
+        <div class="input-group tf-auth-password">
+          <input id="login-password" name="password" type="password" class="form-control tf-auth-input" required autocomplete="current-password" />
+          <button type="button" class="btn btn-outline-secondary tf-auth-password-toggle" data-password-toggle aria-label="${escapeHtml(t(lang, 'show_password'))}" aria-controls="login-password" aria-pressed="false">
+            <i class="bi bi-eye" aria-hidden="true"></i>
+          </button>
+        </div>
       </div>
-      <button type="submit" class="btn btn-primary w-100 mt-1">${escapeHtml(t(lang, 'sign_in'))}</button>
+      <button type="submit" class="btn btn-primary w-100 mt-1 tf-auth-submit">${escapeHtml(t(lang, 'sign_in'))}</button>
     </form>
+    ${renderOAuthOptions(lang)}
   `;
 }
 
@@ -465,7 +535,11 @@ function bindAuthFormHandlers() {
 
   document.getElementById('login-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target as HTMLFormElement);
+    const form = e.currentTarget as HTMLFormElement;
+    const fd = new FormData(form);
+    const submitButton = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    submitButton?.setAttribute('aria-busy', 'true');
+    if (submitButton) submitButton.disabled = true;
     try {
       const res = await apiRequest<{ user: User; token: string }>('/api/auth/login', {
         method: 'POST',
@@ -481,6 +555,9 @@ function bindAuthFormHandlers() {
       await enterAuthenticatedApp();
     } catch (err) {
       showErr((err as Error).message);
+    } finally {
+      submitButton?.removeAttribute('aria-busy');
+      if (submitButton) submitButton.disabled = false;
     }
   });
 
@@ -539,10 +616,29 @@ function bindAuthFormHandlers() {
           confirm_password: fd.get('confirm_password'),
         }),
       });
+
       showOk(res.message);
     } catch (err) {
       showErr((err as Error).message);
     }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-password-toggle]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const inputId = button.getAttribute('aria-controls');
+      const input = inputId ? document.getElementById(inputId) : null;
+      if (!(input instanceof HTMLInputElement)) return;
+
+      const showPassword = input.type === 'password';
+      input.type = showPassword ? 'text' : 'password';
+      button.setAttribute('aria-pressed', String(showPassword));
+      button.setAttribute(
+        'aria-label',
+        t(state.lang, showPassword ? 'hide_password' : 'show_password')
+      );
+      button.querySelector('i')?.classList.toggle('bi-eye-slash', showPassword);
+      button.querySelector('i')?.classList.toggle('bi-eye', !showPassword);
+    });
   });
 }
 
@@ -966,6 +1062,7 @@ async function loadDashboardView() {
         completed_tasks: number;
         overdue_tasks: number;
       };
+      demo_available: boolean;
       upcoming_deadlines: Task[];
       recent_activities: ActivityItem[];
       charts: Parameters<typeof renderDashboardCharts>[0];
@@ -979,6 +1076,20 @@ async function loadDashboardView() {
           <p class="text-secondary mb-0">${escapeHtml(t(lang, 'dashboard_subtitle'))}</p>
         </div>
       </div>
+
+      ${
+        data.demo_available
+          ? `<div class="tf-card p-3 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
+              <div>
+                <div class="fw-semibold">${escapeHtml(t(lang, 'demo_workspace_title'))}</div>
+                <div class="text-secondary small">${escapeHtml(t(lang, 'demo_workspace_desc'))}</div>
+              </div>
+              <button type="button" id="dashboard-seed-demo-btn" class="btn btn-primary text-nowrap">
+                <i class="bi bi-stars me-1"></i>${escapeHtml(t(lang, 'load_demo_workspace'))}
+              </button>
+            </div>`
+          : ''
+      }
 
       <div class="tf-kpi-grid mb-4">
         <div class="tf-kpi-card">
@@ -1099,6 +1210,19 @@ async function loadDashboardView() {
       completed: t(lang, 'completed_tasks'),
       pending: t(lang, 'pending_tasks'),
       progressPct: t(lang, 'chart_project_progress'),
+    });
+
+    document.getElementById('dashboard-seed-demo-btn')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget as HTMLButtonElement;
+      button.disabled = true;
+      try {
+        await apiRequest('/api/demo/seed', { method: 'POST' });
+        showToast(t(lang, 'demo_data_added'), 'success');
+        await loadDashboardView();
+      } catch (err) {
+        showToast((err as Error).message, 'danger');
+        button.disabled = false;
+      }
     });
 
     container.querySelectorAll('[data-jump-project]').forEach((btn) => {
